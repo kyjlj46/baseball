@@ -7,6 +7,7 @@ from baseball import config as cfg
 from baseball import render, ui
 from baseball.game import Game
 from baseball.rules import Entry, rank_entries
+from baseball.sound import Sounds
 from baseball.storage import Store
 
 FRAME_S = 1 / 60
@@ -17,6 +18,7 @@ LETTERBOX = (11, 20, 16)
 class App:
     def __init__(self, store=None):
         self.store = store or Store()
+        pygame.mixer.pre_init(22050, -16, 1, 256)
         pygame.init()
         pygame.display.set_caption("풀스윙 야구")
 
@@ -28,6 +30,8 @@ class App:
         self.pads = {}
         self.running = True
         self.paused = False
+        self.hitstop = 0.0
+        self.sounds = Sounds()
 
         self.name, self.side = self.store.load_profile()
         self.composing = ""
@@ -67,7 +71,7 @@ class App:
     def start_game(self):
         self.player = self.name.strip() or "선수"
         self.store.save_profile(self.player, self.side)
-        self.game = Game(side=self.side, on_outcome=self.rumble)
+        self.game = Game(side=self.side, on_outcome=self.on_outcome)
         self.game.start()
         self.screen_name = "play"
         self.composing = ""
@@ -79,6 +83,11 @@ class App:
         entries = self.store.record(Entry(self.player, line.score, line.homers))
         self.ranked = rank_entries(entries)[:5]
         self.screen_name = "over"
+
+    def on_outcome(self, kind):
+        self.rumble(kind)
+        self.sounds.outcome(kind)
+        self.hitstop = cfg.HITSTOP.get(kind, 0)
 
     def rumble(self, kind):
         strength = cfg.RUMBLE.get(kind)
@@ -138,6 +147,7 @@ class App:
             or event.type == pygame.JOYBUTTONDOWN
         )
         if pressed:
+            self.sounds.play("swing")
             self.game.swing()
 
     def handle_over(self, event):
@@ -150,7 +160,11 @@ class App:
 
     def process(self, dt_ms):
         """한 번의 입력 처리와 시간 진행."""
-        if not self.paused:
+        if self.paused:
+            pass
+        elif self.hitstop > 0:
+            self.hitstop -= dt_ms  # 맞는 순간 잠깐 정지
+        else:
             self.game.update(dt_ms)
         for event in pygame.event.get():
             self.handle(event)

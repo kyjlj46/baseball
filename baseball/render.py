@@ -154,6 +154,29 @@ class Painter:
         if border:
             pygame.draw.rect(self.surface, border, box, self.px(border_width), border_radius=self.px(r))
 
+    def ellipse_points(self, x, y, rx, ry, steps=28):
+        return [(x + math.cos(i * math.tau / steps) * rx, y + math.sin(i * math.tau / steps) * ry)
+                for i in range(steps)]
+
+    def ellipse(self, x, y, rx, ry, color):
+        self.polygon(self.ellipse_points(x, y, rx, ry), color)
+
+    def soft_ring(self, x, y, r, width, color):
+        """반투명 고리. color 에 알파를 넣을 수 있다."""
+        cx, cy = self.pt(x, y)
+        base = self.px(r)
+        for i in range(self.px(width)):
+            gfxdraw.aacircle(self.surface, cx, cy, base + i, color)
+
+    def overlay(self, color, alpha):
+        layer = pygame.Surface((self.px(W), self.px(H)), pygame.SRCALPHA)
+        layer.fill((*color, max(0, min(255, int(alpha)))))
+        self.surface.blit(layer, (self.left, self.top))
+
+    def image(self, surface, x, y):
+        box = surface.get_rect(center=self.pt(x, y))
+        self.surface.blit(surface, box)
+
     def text(self, value, x, y, size, color, align="center", bold=True):
         image = self.fonts.render(value, self.px(size), color, bold)
         px, py = self.pt(x, y)
@@ -213,8 +236,8 @@ def build_field(size, fonts, scale):
     # 내야 흙과 파울 라인
     p.polygon([(270, 262), (W + 150, 800), (W + 150, H), (-150, H), (-150, 800)], DIRT)
     p.polygon([(270, 300), (430, 480), (270, 650), (110, 480)], GRASS)
-    left, top = p.pt(228, 321)
-    pygame.draw.ellipse(surface, DIRT, (left, top, p.px(84), p.px(22)))
+    left, top = p.pt(214, 346)
+    pygame.draw.ellipse(surface, DIRT, (left, top, p.px(96), p.px(26)))
 
     p.line(270, 800, -80, 430, 4, LINE)
     p.line(270, 800, 620, 430, 4, LINE)
@@ -222,27 +245,142 @@ def build_field(size, fonts, scale):
     return surface
 
 
+PITCHER_SCALE = 1.35
+# 릴리스 순간 손이 RELEASE 에 오도록 투수 발 위치를 정한다.
+PITCHER_FEET = (RELEASE[0] - 19.9 * PITCHER_SCALE, RELEASE[1] + 68.5 * PITCHER_SCALE)
+
+DODGER = (0, 90, 156)
+DODGER_DARK = (0, 58, 112)
+HAIR = (24, 20, 20)
+EYE = (30, 24, 22)
+SKIN_OHTANI = (238, 198, 160)
+SKIN_PARK = (214, 164, 120)
+
+ASSET_DIR = Path(__file__).resolve().parent.parent / "assets"
+_photo_src = {}
+_photo_cut = {}
+
+
+def face_photo(key, diameter):
+    """assets/<key>.png|jpg 가 있으면 원형으로 잘라 돌려준다. 없으면 None."""
+    if key not in _photo_src:
+        _photo_src[key] = None
+        for ext in ("png", "jpg", "jpeg", "webp", "bmp"):
+            path = ASSET_DIR / f"{key}.{ext}"
+            if path.exists():
+                try:
+                    _photo_src[key] = pygame.image.load(str(path))
+                except pygame.error:
+                    pass
+                break
+    src = _photo_src[key]
+    if src is None or diameter < 2:
+        return None
+    cache_key = (key, diameter)
+    if cache_key not in _photo_cut:
+        w, h = src.get_size()
+        side = min(w, h)
+        # 인물 사진은 얼굴이 위쪽에 있으므로 세로로 긴 사진은 위에서 1/4 지점부터 자른다.
+        square = src.subsurface(((w - side) // 2, (h - side) // 4, side, side))
+        face = pygame.Surface((diameter, diameter), pygame.SRCALPHA)
+        face.blit(pygame.transform.smoothscale(square.convert(), (diameter, diameter)), (0, 0))
+        mask = pygame.Surface((diameter, diameter), pygame.SRCALPHA)
+        pygame.draw.circle(mask, (255, 255, 255, 255), (diameter // 2, diameter // 2), diameter // 2)
+        face.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+        _photo_cut[cache_key] = face
+    return _photo_cut[cache_key]
+
+
+def draw_face(p, cx, cy, r, who, look):
+    """who: "ohtani" 또는 "park". look: 얼굴이 향하는 쪽 (+1 오른쪽, -1 왼쪽)."""
+    key = cfg.BATTER["photo"] if who == "ohtani" else cfg.PITCHER["photo"]
+    photo = face_photo(key, p.px(r * 2))
+    if photo is not None:
+        p.image(photo, cx, cy)
+        return
+
+    o = look * r * 0.16  # 3/4 각도: 이목구비를 보는 쪽으로 민다.
+    if who == "ohtani":
+        skin, rx, ry = SKIN_OHTANI, 0.86, 1.1
+    else:
+        skin, rx, ry = SKIN_PARK, 0.98, 1.02
+    shade = tuple(max(0, c - 28) for c in skin)
+
+    p.circle(cx - look * r * 0.8, cy + r * 0.05, r * 0.22, shade)  # 귀
+    p.ellipse(cx, cy, r * rx, r * ry, skin)
+    p.ellipse(cx - look * r * 0.55, cy + r * 0.1, r * 0.25, r * 0.6, (*shade, 90))  # 옆얼굴 음영
+
+    eye_y = cy - r * 0.08
+    for side in (-1, 1):
+        ex = cx + o + side * r * 0.34
+        squash = 0.8 if side == -look else 1.0  # 먼 쪽 눈은 좁게
+        if who == "ohtani":
+            # 크고 또렷한 눈, 일자로 곧은 눈썹
+            p.ellipse(ex, eye_y, r * 0.15 * squash, r * 0.1, WHITE)
+            p.circle(ex + look * r * 0.03, eye_y, r * 0.08, EYE)
+            p.line(ex - r * 0.17, eye_y - r * 0.24, ex + r * 0.17, eye_y - r * 0.27, r * 0.08, HAIR)
+        else:
+            # 가늘고 날카로운 눈, 굵고 진한 눈썹
+            p.ellipse(ex, eye_y, r * 0.15 * squash, r * 0.055, EYE)
+            p.line(ex - side * r * 0.18, eye_y - r * 0.2, ex + side * r * 0.18, eye_y - r * 0.28,
+                   r * 0.12, HAIR)
+
+    # 코
+    p.polygon([(cx + o + look * r * 0.02, cy - r * 0.02), (cx + o + look * r * 0.14, cy + r * 0.3),
+               (cx + o - look * r * 0.06, cy + r * 0.32)], shade)
+
+    mouth_y = cy + r * 0.55
+    if who == "ohtani":
+        # 활짝 웃는 입
+        mc = (cx + o, mouth_y - r * 0.12)
+        p.polygon(p.arc_points(*mc, r * 0.3, 0.12 * math.pi, 0.88 * math.pi, 10), (120, 40, 40))
+        p.polygon(p.arc_points(*mc, r * 0.26, 0.2 * math.pi, 0.8 * math.pi, 10)[:6] + [mc], WHITE)
+        p.polygon(p.arc_points(*mc, r * 0.26, 0.2 * math.pi, 0.8 * math.pi, 10)[5:] + [mc], WHITE)
+        for side in (-1, 1):
+            p.circle(cx + o + side * r * 0.5, cy + r * 0.28, r * 0.12, (240, 150, 140, 70))  # 볼터치
+    else:
+        # 굳게 다문 입과 수염 자국, 각진 턱
+        p.ellipse(cx + o * 0.6, cy + r * 0.72, r * 0.62, r * 0.32, (60, 50, 50, 55))
+        p.line(cx + o - r * 0.24, mouth_y, cx + o + r * 0.24, mouth_y - r * 0.03, max(1.0, r * 0.07), (110, 60, 50))
+
+    # 구레나룻
+    p.polygon([(cx - look * r * 0.62, cy - r * 0.7), (cx - look * r * 0.82, cy - r * 0.45),
+               (cx - look * r * 0.7, cy + r * 0.05), (cx - look * r * 0.55, cy - r * 0.35)], HAIR)
+
+
 def draw_pitcher(p, game):
-    x, y = 270, 330
     t = 0.0
     if game.phase == "windup":
         t = min(1.0, game.phase_elapsed / cfg.WINDUP_MS)
     elif game.phase in ("flight", "result"):
         t = 1.0
 
+    bx, by = PITCHER_FEET
+    k = PITCHER_SCALE
+
+    def at(dx, dy):
+        return bx + dx * k, by + dy * k
+
     lift = math.sin(min(1.0, t * 1.4) * math.pi) * 16
-    p.line(x - 6, y - 26, x - 8, y, 6, PANTS)
-    p.line(x + 6, y - 26, x + 9, y - lift, 6, PANTS)
-    p.line(x, y - 52, x, y - 26, 15, JERSEY)
+    p.line(*at(-6, -26), *at(-8, 0), 6 * k, PANTS)
+    p.line(*at(6, -26), *at(9, -lift), 6 * k, PANTS)
+    p.line(*at(-8, 0), *at(-12, 2), 5 * k, SHOE)
+    p.line(*at(0, -52), *at(0, -26), 15 * k, JERSEY)
+    p.text(str(cfg.PITCHER["number"]), *at(0, -40), max(7, round(7 * k)), DODGER)
 
     # 팔은 뒤로 젖혔다가 릴리스 지점에서 앞으로 나온다.
     angle = -0.3 - (t / 0.8) * 2.6 if t < 0.8 else -2.9 + ((t - 0.8) / 0.2) * 1.9
-    hx = x + 8 + math.cos(angle) * 22
-    hy = y - 50 + math.sin(angle) * 22
-    p.line(x + 8, y - 50, hx, hy, 5, JERSEY)
-    p.line(x - 8, y - 50, x - 15, y - 34, 5, JERSEY)
-    p.circle(x, y - 64, 8, SKIN)
-    p.polygon(p.arc_points(x, y - 66, 8, math.pi, math.pi * 2), HELMET)
+    hx, hy = at(8 + math.cos(angle) * 22, -50 + math.sin(angle) * 22)
+    p.line(*at(8, -50), hx, hy, 5 * k, JERSEY)
+    p.line(*at(-8, -50), *at(-15, -34), 5 * k, JERSEY)
+    p.circle(*at(-16, -32), 4.5 * k, (120, 70, 40))  # 글러브
+    p.circle(hx, hy, 2.5 * k, SKIN_PARK)
+
+    fx, fy = at(0, -64)
+    draw_face(p, fx, fy, 8 * k, "park", 1)
+    # 모자 (챙은 앞쪽)
+    p.polygon(p.arc_points(fx, fy - 3.5 * k, 8.6 * k, math.pi * 1.02, math.pi * 1.98, 14), DODGER)
+    p.ellipse(fx + 2 * k, fy - 4 * k, 8.5 * k, 1.6 * k, DODGER_DARK)
     if t < 0.85:
         p.circle(hx, hy, 3, WHITE)
 
@@ -282,6 +420,26 @@ def bat_angle(t):
     return 1.1
 
 
+def draw_swing_trail(p, hand_x, hand_y, t, length):
+    """방망이가 지나간 자리에 잔상을 남긴다."""
+    if not 0.02 < t < 0.75:
+        return
+    fade = 1 - max(0.0, t - 0.35) / 0.4
+    steps = 7
+    for i in range(steps):
+        a0 = bat_angle(max(0.0, t - (i + 1) * 0.03))
+        a1 = bat_angle(max(0.0, t - i * 0.03))
+        alpha = int(150 * (1 - i / steps) * fade)
+        if alpha <= 0 or a0 == a1:
+            continue
+        p.polygon([
+            (hand_x + math.cos(a0) * length * 0.35, hand_y + math.sin(a0) * length * 0.35),
+            (hand_x + math.cos(a0) * length * 1.05, hand_y + math.sin(a0) * length * 1.05),
+            (hand_x + math.cos(a1) * length * 1.05, hand_y + math.sin(a1) * length * 1.05),
+            (hand_x + math.cos(a1) * length * 0.35, hand_y + math.sin(a1) * length * 0.35),
+        ], (255, 250, 230, alpha))
+
+
 def draw_batter(p, game):
     elapsed = game.clock - game.swing_at
     t = min(1.5, max(0.0, elapsed / cfg.SWING_TOTAL_MS))
@@ -300,11 +458,13 @@ def draw_batter(p, game):
 
     p.line(hip_x - 14, hip_y, 78, 815, 24, PANTS)
     p.line(hip_x + 14, hip_y, 158 + twist * 0.5, 815, 24, PANTS)
+    p.line(hip_x - 10, hip_y + 40, 80, 790, 4, DODGER)  # 바지 줄무늬
     p.line(78, 815, 66, 822, 18, SHOE)
     p.line(158 + twist * 0.5, 815, 170 + twist * 0.5, 822, 18, SHOE)
 
     p.line(shoulder_x, shoulder_y + 10, hip_x, hip_y - 8, 58, JERSEY)
-    p.line(shoulder_x, shoulder_y - 16, hip_x, hip_y - 10, 5, JERSEY_LINE)
+    p.line(shoulder_x - 10, shoulder_y - 16, hip_x - 10, hip_y - 10, 3, DODGER)
+    p.text(str(cfg.BATTER["number"]), shoulder_x + 12, 630, 24, DODGER)
 
     p.line(shoulder_x - 26, shoulder_y, hand_x, hand_y, 16, JERSEY)
     p.line(shoulder_x + 24, shoulder_y, hand_x, hand_y + 4, 16, JERSEY)
@@ -312,13 +472,21 @@ def draw_batter(p, game):
     angle = bat_angle(t) if swinging else -2.25
     past_contact = swinging and t >= cfg.SWING_CONTACT_MS / cfg.SWING_TOTAL_MS
     length = 170 - (t - 0.27) * 60 if past_contact else 170
+    if swinging:
+        draw_swing_trail(p, hand_x, hand_y, t, length)
     ca, sa = math.cos(angle), math.sin(angle)
     p.line(hand_x, hand_y, hand_x + ca * length * 0.5, hand_y + sa * length * 0.5, 8, BAT)
     p.line(hand_x + ca * length * 0.5, hand_y + sa * length * 0.5, hand_x + ca * length, hand_y + sa * length, 14, BAT)
-    p.circle(hand_x, hand_y, 11, SKIN)
+    p.circle(hand_x, hand_y, 11, (40, 40, 48))  # 배팅 장갑
 
-    p.circle(shoulder_x + 4, 530, 30, SKIN)
-    p.polygon(p.arc_points(shoulder_x + 4, 526, 32, math.pi * 0.95, math.pi * 2.1), HELMET)
+    head_x, head_y = shoulder_x + 4, 530
+    draw_face(p, head_x, head_y, 30, "ohtani", 1)
+    # 헬멧: 정수리를 덮고 뒤쪽 귀덮개, 앞쪽 챙
+    p.polygon(p.arc_points(head_x, head_y - 13, 33, math.pi * 0.98, math.pi * 2.02, 24), DODGER)
+    p.polygon([(head_x - 33, head_y - 15), (head_x - 14, head_y - 15), (head_x - 17, head_y + 16),
+               (head_x - 30, head_y + 14)], DODGER)
+    p.ellipse(head_x + 20, head_y - 15, 22, 4.5, DODGER_DARK)
+    p.ellipse(head_x - 6, head_y - 36, 10, 4, (90, 150, 210, 120))  # 헬멧 광택
     p.mirror = False
 
 
@@ -350,7 +518,13 @@ def draw_ball(p, game):
         u = (game.clock - pitch.start_at) / pitch.flight_ms
         if pitch.type.ghost and 0.25 < u < 0.85:
             return
-        x, y, r = ball_at(pitch, game.pitch_progress())
+        progress = game.pitch_progress()
+        for i in range(4, 0, -1):  # 공의 잔상
+            q = progress - i * 0.025
+            if q > 0:
+                gx, gy, gr = ball_at(pitch, q)
+                p.circle(gx, gy, gr * (1 - i * 0.12), (255, 255, 255, 70 - i * 14))
+        x, y, r = ball_at(pitch, progress)
         draw_ball_sprite(p, x, y, r)
         return
 
@@ -362,12 +536,102 @@ def draw_ball(p, game):
         x, y, r = ball_at(pitch, 1)
         p.ring(x, y, r + 5, 3, AMBER)
         return
+    elapsed = game.phase_elapsed
+    tint = AMBER if game.outcome.kind == "homer" else WHITE
+    for i in range(7, 0, -1):  # 맞은 공의 꼬리
+        if elapsed - i * 16 > 0:
+            gx, gy, gr = hit_ball_pos(game, fly, elapsed - i * 16)
+            p.circle(gx, gy, gr * (1 - i * 0.08), (*tint, 150 - i * 18))
+    draw_ball_sprite(p, *hit_ball_pos(game, fly, elapsed))
+
+
+def hit_ball_pos(game, fly, elapsed):
+    pitch = game.pitch
     fx, fy, fr = ball_at(pitch, pitch.contact_progress)
-    t = min(1.0, game.phase_elapsed / 900)
+    t = min(1.0, elapsed / 900)
     ease = 1 - (1 - t) ** 2
     x = fx + (ZONE_X + fly[0] * pitch.fly_dir - fx) * ease
     y = fy + (fly[1] - fy) * ease - math.sin(t * math.pi) * fly[2]
-    draw_ball_sprite(p, x, y, max(2.5, fr * (1 - ease * 0.8)))
+    return x, y, max(2.5, fr * (1 - ease * 0.8))
+
+
+IMPACT_POWER = {"foul": 0.5, "out": 0.75, "single": 0.95, "double": 1.25, "homer": 1.7}
+FLASH = {"foul": 25, "out": 45, "single": 70, "double": 95, "homer": 130}
+CALLOUT = {"homer": ("HOME RUN!", 56, AMBER), "double": ("2루타!", 56, AMBER), "single": ("안타!", 50, WHITE)}
+
+
+def draw_impact(p, game):
+    """맞는 순간의 섬광, 충격파, 파편."""
+    if game.phase != "result" or game.outcome is None or game.outcome.kind not in IMPACT_POWER:
+        return
+    power = IMPACT_POWER[game.outcome.kind]
+    cx, cy, _ = ball_at(game.pitch, game.pitch.contact_progress)
+    e = game.phase_elapsed
+
+    # 충격파 고리 두 겹
+    for delay, width in ((0, 6), (70, 3)):
+        life = 380 + 120 * power
+        k = (e - delay) / life
+        if 0 <= k < 1:
+            r = 14 + (1 - (1 - k) ** 2) * (80 + 90 * power)
+            p.soft_ring(cx, cy, r, width * (1 - k) + 1, (255, 236, 170, int(230 * (1 - k))))
+
+    # 파편 (투구마다 같은 무늬가 나오도록 시드 고정)
+    rnd = random.Random(game.pitches_thrown * 7919 + 13)
+    life = 380 + 220 * power
+    k = e / life
+    if k < 1:
+        for _ in range(int(10 + 12 * power)):
+            a = rnd.uniform(0, math.tau)
+            speed = rnd.uniform(0.25, 0.75) * power
+            hot = rnd.random() < 0.5
+            d = 10 + speed * e * (1 - k * 0.45)
+            x = cx + math.cos(a) * d
+            y = cy + math.sin(a) * d + 0.00025 * e * e
+            tail = (6 + 18 * power) * (1 - k)
+            color = (255, 255, 220) if hot else (255, 190, 80)
+            p.line(x - math.cos(a) * tail, y - math.sin(a) * tail, x, y,
+                   1 + 3 * (1 - k), (*color, int(255 * (1 - k))))
+
+    # 맞는 순간의 별 모양 섬광
+    if e < 170:
+        k = 1 - e / 170
+        size = (36 + 46 * power) * (0.55 + 0.45 * k)
+        star = []
+        for i in range(16):
+            a = i * math.pi / 8 + 0.3
+            rr = size if i % 2 == 0 else size * 0.28
+            star.append((cx + math.cos(a) * rr, cy + math.sin(a) * rr))
+        p.polygon(star, (255, 240, 170, int(235 * k)))
+        p.circle(cx, cy, size * 0.32, (255, 255, 255, int(255 * k)))
+
+
+def draw_callout(p, game):
+    """안타, 2루타, 홈런을 화면 가운데에 크게 꽂는다."""
+    if game.phase != "result" or game.outcome is None or game.outcome.kind not in CALLOUT:
+        return
+    text, base, color = CALLOUT[game.outcome.kind]
+    e = game.phase_elapsed
+    fade = min(1.0, (cfg.RESULT_MS - e) / 300)
+    if fade <= 0:
+        return
+    pop = 1 + 0.45 * math.exp(-e / 60) * math.cos(min(e, 300) / 45)  # 쾅 커졌다가 튕기며 자리 잡는다.
+    size = max(8, round(base * max(0.6, pop)))
+    y = 430 - (1 - fade) * 20
+    for ox, oy in ((-3, 0), (3, 0), (0, -3), (0, 4), (3, 4), (-3, 4)):
+        p.text(text, W / 2 + ox, y + oy, size, (20, 14, 0))
+    p.text(text, W / 2, y, size, color)
+
+
+def draw_nameplates(p, game):
+    tag = f"투수  {cfg.PITCHER['name']}  #{cfg.PITCHER['number']}"
+    p.rounded(330, 296, 160, 26, 6, fill=BOARD, border=DODGER, border_width=1)
+    p.text(tag, 410, 309, 13, TEXT)
+
+    tag = f"타자  {cfg.BATTER['name']}  #{cfg.BATTER['number']}"
+    x = W - 206 if game.side == "right" else 16
+    p.rounded(x, 824, 190, 28, 6, fill=BOARD, border=DODGER, border_width=1)
+    p.text(tag, x + 95, 838, 14, TEXT)
 
 
 def dots(p, label, x, y, filled, total, color):
@@ -436,8 +700,17 @@ def draw_game(p, field, game):
     draw_zone(p, game)
     draw_batter(p, game)
     draw_ball(p, game)
+    draw_impact(p, game)
     p.dx = p.dy = 0.0
 
+    if game.phase == "result" and game.outcome and game.outcome.kind in FLASH:
+        e = game.phase_elapsed
+        if e < 120:
+            p.overlay(WHITE, FLASH[game.outcome.kind] * (1 - e / 120))
+
+    if game.phase != "idle":
+        draw_nameplates(p, game)
     draw_board(p, game)
+    draw_callout(p, game)
     if game.pitches_thrown <= 3 and game.phase not in ("idle", "over"):
         p.text("스페이스바, 클릭 또는 터치로 스윙", W / 2, 870, 16, TEXT, bold=False)

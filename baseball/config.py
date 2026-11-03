@@ -35,7 +35,14 @@ FIELDED_OUT = {"single": 0.3, "double": 0.15}  # 맞혀도 수비에 잡힐 확�
 LEVEL_THRESHOLDS = (5, 10, 15)  # 이 득점에 도달하면 레벨 상승 (최대 4)
 MAX_OUTS = 3
 
-SHAKE = {"single": 4, "double": 9, "homer": 18}
+SHAKE = {"foul": 3, "out": 5, "single": 7, "double": 12, "homer": 22}
+# 히트스톱: 맞는 순간 화면을 잠깐 멈춰 손맛을 준다 (ms)
+HITSTOP = {"foul": 35, "out": 50, "single": 70, "double": 100, "homer": 170}
+HIT_KINDS = ("foul", "out", "single", "double", "homer")
+
+# 선수 정보. assets/ 폴더에 같은 이름의 사진(png/jpg)을 넣으면 얼굴이 사진으로 바뀐다.
+BATTER = {"name": "오타니 쇼헤이", "number": 17, "photo": "batter"}
+PITCHER = {"name": "박찬호", "number": 61, "photo": "pitcher"}
 RUMBLE = {  # 게임패드 진동: (저주파 세기, 고주파 세기, 지속 ms)
     "single": (0.2, 0.4, 60),
     "double": (0.5, 0.7, 140),
