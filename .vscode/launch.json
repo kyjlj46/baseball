@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "게임 실행",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "baseball",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      "name": "밸런스 시뮬레이션",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "baseball.simulate",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    }
+  ]
+}
