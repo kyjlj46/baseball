@@ -2,7 +2,23 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "풀스윙 야구 실행 (Edge)",
+      "name": "Python 게임 실행",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "baseball",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      "name": "Python 밸런스 시뮬레이션",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "baseball.simulate",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "브라우저 게임 실행 (Edge)",
       "type": "msedge",
       "request": "launch",
       "url": "file://${workspaceFolder}/index.html",
