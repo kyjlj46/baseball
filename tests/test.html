@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>풀스윙 야구 테스트</title>
+  <style>
+    body { font: 14px/1.6 monospace; padding: 16px; white-space: pre-wrap; }
+    .fail { color: #c00; font-weight: 700; }
+  </style>
+</head>
+<body>
+<div id="out"></div>
+<script src="../js/config.js"></script>
+<script src="../js/rules.js"></script>
+<script src="../js/game.js"></script>
+<script>
+  const out = document.getElementById('out');
+  let failed = 0;
+  let passed = 0;
+  function log(line, cls) {
+    const div = document.createElement('div');
+    div.textContent = line;
+    if (cls) div.className = cls;
+    out.append(div);
+  }
+  function eq(name, actual, expected) {
+    const a = JSON.stringify(actual);
+    const e = JSON.stringify(expected);
+    if (a === e) { passed++; return; }
+    failed++;
+    log(`FAIL ${name}: ${a} != ${e}`, 'fail');
+  }
+
+  const R = BB.rules;
+  const state = (o = {}) => ({ balls: 0, strikes: 0, outs: 0, bases: [false, false, false], score: 0, homers: 0, ...o });
+  const never = () => 0.999;
+
+  // 삼진을 당해도 주자는 그대로 남아야 한다.
+  let s = R.applyOutcome(state({ strikes: 2, bases: [true, false, true] }), 'whiff');
+  eq('삼진 후 주자 유지', s.bases, [true, false, true]);
+  eq('삼진 아웃 증가', s.outs, 1);
+  eq('삼진 후 카운트 초기화', [s.balls, s.strikes], [0, 0]);
+
+  s = R.applyOutcome(state({ strikes: 2 }), 'foul');
+  eq('2스트라이크 파울은 카운트 유지', s.strikes, 2);
+  s = R.applyOutcome(state({ strikes: 1 }), 'foul');
+  eq('파울은 스트라이크 추가', s.strikes, 2);
+
+  s = R.applyOutcome(state({ bases: [true, false, true] }), 'single');
+  eq('안타 진루', s.bases, [true, true, false]);
+  eq('안타 득점', s.score, 1);
+  s = R.applyOutcome(state({ bases: [true, true, false] }), 'double');
+  eq('2루타 진루', s.bases, [false, true, true]);
+  eq('2루타 득점', s.score, 1);
+  s = R.applyOutcome(state({ bases: [true, true, true] }), 'homer');
+  eq('만루 홈런', [s.score, s.homers, s.bases], [4, 1, [false, false, false]]);
+
+  s = R.applyOutcome(state({ balls: 3, bases: [false, true, false] }), 'ball');
+  eq('볼넷은 비강제 주자 유지', s.bases, [true, true, false]);
+  s = R.applyOutcome(state({ balls: 3, bases: [true, false, true] }), 'ball');
+  eq('볼넷 1,3루 -> 만루', [s.bases, s.score], [[true, true, true], 0]);
+  s = R.applyOutcome(state({ balls: 3, bases: [true, true, true] }), 'ball');
+  eq('밀어내기 득점', [s.bases, s.score], [[true, true, true], 1]);
+
+  eq('레벨 경계', [0, 4, 5, 9, 10, 14, 15, 99].map(R.levelFor), [1, 1, 2, 2, 3, 3, 4, 4]);
+
+  eq('구종 수', BB.config.pitches.length, 13);
+  for (let lv = 1; lv <= 4; lv++) {
+    const seen = new Set();
+    for (let i = 0; i < 2000; i++) seen.add(R.pickPitch(lv, Math.random).id);
+    log(`레벨 ${lv} 구종 ${seen.size}종`);
+  }
+  eq('레벨 1에 마구 없음', BB.config.pitches.filter((p) => p.ghost || p.profile === 'accel' || p.kmh === 400)
+    .every((p) => p.weights[0] === 0), true);
+  eq('광속구 스트라이크 90%', BB.config.pitches.find((p) => p.id === 'light').strike, 0.9);
+
+  eq('판정 홈런', R.classifySwing(0, true, 1, never), 'homer');
+  eq('판정 2루타', R.classifySwing(20, true, 1, never), 'double');
+  eq('판정 안타', R.classifySwing(-40, true, 1, never), 'single');
+  eq('판정 파울', R.classifySwing(70, true, 1, never), 'foul');
+  eq('판정 헛스윙', R.classifySwing(200, true, 1, never), 'whiff');
+  eq('볼 스윙은 안타까지만', R.classifySwing(0, false, 1, never), 'single');
+  eq('수비 아웃', R.classifySwing(40, true, 1, () => 0), 'out');
+
+  for (let i = 0; i < 500; i++) {
+    const a = R.pickLocation(true, Math.random);
+    const b = R.pickLocation(false, Math.random);
+    if (Math.abs(a.nx) > 1 || Math.abs(a.ny) > 1) eq('스트라이크 위치', a, 'inside');
+    if (Math.abs(b.nx) <= 1 && Math.abs(b.ny) <= 1) eq('볼 위치', b, 'outside');
+  }
+
+  const ranked = R.rankEntries([
+    { name: 'a', runs: 3, homers: 1 }, { name: 'b', runs: 3, homers: 2 },
+    { name: 'c', runs: 3, homers: 1 }, { name: 'd', runs: 1, homers: 0 },
+  ]);
+  eq('랭킹 동점 처리', ranked.map((e) => [e.name, e.rank]), [['b', 1], ['a', 2], ['c', 2], ['d', 4]]);
+
+  let board = R.mergeBest([], { name: 'a', runs: 3, homers: 0 });
+  board = R.mergeBest(board, { name: 'a', runs: 1, homers: 0 });
+  eq('낮은 기록은 무시', board[0].runs, 3);
+  board = R.mergeBest(board, { name: 'a', runs: 3, homers: 2 });
+  eq('같은 득점이면 홈런으로 갱신', [board.length, board[0].homers], [1, 2]);
+
+  // 상태 머신: 공을 지켜보면 판정되고, 스윙은 정확한 타이밍에 맞는다.
+  function runUntil(g, cond, limit = 200000) {
+    for (let i = 0; i < limit && !cond(); i++) g.update(4);
+  }
+  const fixed = (values) => { let i = 0; return () => values[i++ % values.length]; };
+
+  let g = new BB.Game({ rng: fixed([0, 0, 0.5, 0.5, 0.5, 0.5, 0.5]) });
+  g.start();
+  runUntil(g, () => g.phase === 'flight');
+  const pitchRef = g.pitch;
+  eq('스트라이크 투구', pitchRef.inZone, true);
+  runUntil(g, () => g.phase === 'result');
+  eq('지켜본 스트라이크', [g.outcome.kind, g.strikes, g.marks.length], ['called', 1, 1]);
+  runUntil(g, () => g.phase === 'ready');
+  eq('같은 타자는 위치 표시 유지', g.marks.length, 1);
+
+  g = new BB.Game({ rng: fixed([0, 0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.999]) });
+  g.start();
+  runUntil(g, () => g.phase === 'windup');
+  const contactOffset = BB.config.swingContactMs;
+  runUntil(g, () => g.clock >= g.pitch.arriveAt - contactOffset);
+  g.swing();
+  runUntil(g, () => g.phase === 'result');
+  eq('정타는 홈런', [g.outcome.kind, g.score, g.homers], ['homer', 1, 1]);
+  runUntil(g, () => g.phase === 'ready');
+  eq('새 타자는 위치 표시 초기화', g.marks.length, 0);
+
+  g = new BB.Game({ rng: fixed([0, 0, 0.5, 0.5, 0.5, 0.5, 0.5]) });
+  g.start();
+  runUntil(g, () => g.phase === 'windup');
+  g.swing();
+  eq('와인드업 스윙은 헛스윙 예약', g.pitch.swing.kind, 'whiff');
+  runUntil(g, () => g.phase === 'result');
+  eq('헛스윙은 공 도착 후 판정', g.clock >= g.pitch.arriveAt, true);
+  eq('헛스윙 스트라이크', g.strikes, 1);
+
+  g = new BB.Game();
+  g.start();
+  runUntil(g, () => g.phase === 'over');
+  eq('스윙 안 해도 경기 종료', g.outs, 3);
+
+  log(`\n단위 테스트: 통과 ${passed}, 실패 ${failed}`, failed ? 'fail' : '');
+
+  // 밸런스 시뮬레이션: sigma 는 사람의 타이밍 오차(ms), judge 는 볼/스트라이크 구분 정확도.
+  function gauss() {
+    return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+  }
+  function playGame(sigma, judge) {
+    const game = new BB.Game();
+    game.start();
+    let planned = null;
+    let planFor = null;
+    while (game.phase !== 'over') {
+      game.update(8);
+      if (game.pitch && game.pitch !== planFor) {
+        planFor = game.pitch;
+        const seesStrike = Math.random() < judge ? game.pitch.inZone : !game.pitch.inZone;
+        planned = seesStrike ? game.pitch.arriveAt - BB.config.swingContactMs + gauss() * sigma : null;
+      }
+      if (planned !== null && game.clock >= planned) {
+        game.swing(planned - game.clock);
+        planned = null;
+      }
+    }
+    return game;
+  }
+  log('\n밸런스 시뮬레이션 (각 3000경기)');
+  for (const [sigma, judge, label] of [[25, 0.9, '고수'], [45, 0.8, '숙련'], [70, 0.7, '보통'], [100, 0.65, '초보']]) {
+    const scores = [];
+    for (let i = 0; i < 3000; i++) scores.push(playGame(sigma, judge).score);
+    scores.sort((a, b) => a - b);
+    const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+    const over = (n) => ((scores.filter((v) => v >= n).length / scores.length) * 100).toFixed(1);
+    log(`${label} sigma=${sigma} judge=${judge}: 평균 ${avg.toFixed(1)}, 중앙값 ${scores[1500]}, 5점+ ${over(5)}%, 10점+ ${over(10)}%, 20점+ ${over(20)}%`);
+  }
+  document.title = failed ? 'FAILED' : 'PASSED';
+</script>
+</body>
+</html>

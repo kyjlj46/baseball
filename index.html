@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>풀스윙 야구</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main class="stage">
+    <canvas id="game" aria-label="야구 타격 게임 화면"></canvas>
+
+    <form id="title-panel" class="panel">
+      <h1>풀스윙 야구</h1>
+      <p class="lead">날아오는 공을 타이밍에 맞춰 치세요.<br>3아웃이 되면 경기가 끝납니다.</p>
+
+      <label class="field">
+        <span>닉네임</span>
+        <input id="nickname" type="text" maxlength="10" placeholder="선수" autocomplete="off">
+      </label>
+
+      <fieldset class="field">
+        <legend>타석</legend>
+        <div class="segmented">
+          <label><input type="radio" name="side" value="right" checked><span>우타석</span></label>
+          <label><input type="radio" name="side" value="left"><span>좌타석</span></label>
+        </div>
+      </fieldset>
+
+      <button type="submit" class="primary">플레이 볼</button>
+      <p class="hint"><kbd>스페이스바</kbd> 또는 화면 터치로 스윙</p>
+    </form>
+
+    <section id="over-panel" class="panel" hidden>
+      <h2>경기 종료</h2>
+      <p class="final"><strong id="final-runs">0</strong>점 · 홈런 <span id="final-homers">0</span>개</p>
+      <h3>오늘의 랭킹</h3>
+      <ol id="ranking" class="ranking"></ol>
+      <p class="hint">매일 0시에 초기화 · 이 브라우저에만 저장</p>
+      <button id="retry" type="button" class="primary">다시 하기</button>
+    </section>
+  </main>
+
+  <!-- ES 모듈은 file:// 에서 막히므로, 더블클릭 실행을 위해 일반 스크립트를 순서대로 불러온다. -->
+  <script src="js/config.js"></script>
+  <script src="js/rules.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
